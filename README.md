@@ -92,6 +92,58 @@ any particular package set.
 
 ---
 
+## Confirmed real-world trigger: `libgbm-msm` + Adreno driver swap (Qualcomm boards)
+
+On Qualcomm Adreno (KGSL) ARM64 boards this loop is reproducibly triggered when
+a package install pulls in **`libgbm-msm`** (which adds the `msm_gbm.so` GBM
+backend) and **swaps the Adreno GPU driver** — removing `qcom-adreno-cl1` and
+installing `qcom-adreno1` / `qcom-adreno-dev`. (The newer `qcom-adreno1` even
+*Provides* `qcom-adreno-cl1`, so `apt` silently removes the working driver.)
+
+After that change the Xorg session initializes glamor but cannot allocate the
+scanout buffer:
+
+```
+(II) modeset(0): glamor X acceleration enabled on Adreno (TM) 643
+(EE) modeset(0): Failed to create pixmap
+(EE) failed to create screen resources
+```
+
+One-shot recovery (restores `qcom-adreno-cl1`, removes the breaking packages):
+
+```bash
+sudo bash scripts/fix-qcom-adreno-gbm.sh
+```
+
+or the equivalent single command:
+
+```bash
+sudo apt-get install -y qcom-adreno-cl1 \
+  libgbm-msm- qcom-adreno1- qcom-adreno-dev- weston- weston-autostart-
+sudo apt-get autoremove --purge -y
+sudo systemctl restart gdm3
+```
+
+---
+
+## Preventing a recurrence
+
+If a package keeps dragging `libgbm-msm` back in and re-breaking the desktop,
+tell `apt` never to install it:
+
+```bash
+sudo apt-mark hold libgbm-msm           # or, stronger:
+echo -e 'Package: libgbm-msm\nPin: release *\nPin-Priority: -1' \
+  | sudo tee /etc/apt/preferences.d/block-libgbm-msm
+```
+
+With that pin in place, any package that *hard-depends* on `libgbm-msm` simply
+won't install (apt will tell you), instead of silently breaking your display.
+Remove the pin (`sudo rm /etc/apt/preferences.d/block-libgbm-msm`) if you later
+move to a headless or Wayland-only setup where the msm GBM backend is wanted.
+
+---
+
 ## General recovery checklist
 
 1. Get to a TTY: `Ctrl`+`Alt`+`F3`, log in.
@@ -112,7 +164,8 @@ any particular package set.
 ├── README.md
 └── scripts/
     ├── diagnose.sh                 # gather the logs/state that identify the cause
-    └── fix-gpu-driver-conflict.sh  # revert a breaking GPU-driver/GBM package change
+    ├── fix-gpu-driver-conflict.sh  # generic: revert a breaking GPU-driver/GBM package change
+    └── fix-qcom-adreno-gbm.sh      # one-shot fix for the libgbm-msm / Adreno-swap trigger
 ```
 
 ## License
